@@ -2,23 +2,22 @@
  * Todo operations for Things 3
  */
 
-import { mapTodo, formatTags, scheduleItem, parseLocalDate } from './utils.js';
+import { mapTodo, formatTags, scheduleItem, parseLocalDate } from "./utils.js";
 
 export class TodoOperations {
-  
   /**
    * Add a new todo
    */
   static add(things, params) {
     // Create the todo
     const todoProps = {
-      name: params.name
+      name: params.name,
     };
-    
+
     if (params.notes) {
       todoProps.notes = params.notes;
     }
-    
+
     const todo = things.ToDo(todoProps);
 
     // Determine target location
@@ -28,8 +27,18 @@ export class TodoOperations {
     if (params.list_id) {
       try {
         targetList = things.lists.byId(params.list_id);
-      } catch (e) {
-        // List not found, will add to inbox
+      } catch (e) {}
+      // CHECK FOR PROJECT
+      if (!targetList) {
+        try {
+          targetList = things.projects.byId(params.list_id);
+        } catch (e) {}
+        // Project not found
+      }
+      if (!targetList) {
+        try {
+          targetList = things.areas.byId(params.list_id);
+        } catch (e) {}
       }
     } else if (params.list_title) {
       // Check projects
@@ -79,13 +88,13 @@ export class TodoOperations {
     if (params.due_date) {
       todo.dueDate = parseLocalDate(params.due_date);
     }
-    
+
     // Add to heading within project
     if (params.heading && params.list_id) {
       try {
         const project = things.projects.byId(params.list_id);
         const todos = project.toDos();
-        const headings = todos.filter(t => t.name() === params.heading);
+        const headings = todos.filter((t) => t.name() === params.heading);
         if (headings.length > 0) {
           const heading = headings[0];
           const headingIndex = todos.indexOf(heading);
@@ -95,10 +104,10 @@ export class TodoOperations {
         // Heading not found or move failed
       }
     }
-    
+
     return mapTodo(todo);
   }
-  
+
   /**
    * Update an existing todo
    */
@@ -106,7 +115,7 @@ export class TodoOperations {
     // Try to find the item as either a todo or a project
     let todo = null;
     let isProject = false;
-    
+
     try {
       todo = things.toDos.byId(params.id);
     } catch (e) {
@@ -117,28 +126,28 @@ export class TodoOperations {
         throw new Error(`Todo/Project with id ${params.id} not found`);
       }
     }
-    
+
     // Update basic properties
     if (params.name !== undefined) {
       todo.name = params.name;
     }
-    
+
     if (params.notes !== undefined) {
       todo.notes = params.notes;
     }
-    
+
     // Update tags - empty array means remove all tags
     if (params.tags !== undefined) {
       todo.tagNames = formatTags(params.tags);
     }
-    
+
     // Update status
     if (params.completed === true) {
-      todo.status = 'completed';
+      todo.status = "completed";
     } else if (params.canceled === true) {
-      todo.status = 'canceled';
+      todo.status = "canceled";
     }
-    
+
     // Update dates
     if (params.activation_date !== undefined) {
       if (params.activation_date) {
@@ -146,28 +155,27 @@ export class TodoOperations {
       } else {
         // Clear activation date by scheduling to far future then back
         try {
-          scheduleItem(things, todo, '2099-12-31');
+          scheduleItem(things, todo, "2099-12-31");
           things.schedule(todo, { for: null });
         } catch (e) {
           // Schedule clearing failed
         }
       }
     }
-    
+
     if (params.due_date !== undefined) {
       todo.dueDate = params.due_date ? parseLocalDate(params.due_date) : null;
     }
-    
-    
+
     return mapTodo(todo);
   }
-  
+
   /**
    * Get all todos, optionally filtered by project
    */
   static getAll(things, params) {
     let todos;
-    
+
     if (params.project_uuid) {
       try {
         const project = things.projects.byId(params.project_uuid);
@@ -178,17 +186,17 @@ export class TodoOperations {
     } else {
       todos = things.toDos();
     }
-    
+
     const includeItems = params.include_items !== false; // default true
-    
+
     if (includeItems) {
       return todos.map(mapTodo);
     } else {
       // Just return basic info
-      return todos.map(todo => ({
+      return todos.map((todo) => ({
         id: todo.id(),
         name: todo.name(),
-        status: todo.status()
+        status: todo.status(),
       }));
     }
   }
