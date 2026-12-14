@@ -22,6 +22,7 @@ const TEST_FILES = [
   'unit/date-handling.test.js',
   'unit/tag-formatting.test.js',
   'unit/list-ids.test.js',
+  'unit/add-todo-target.test.js',     // Issue #25
   
   // Build system tests
   'unit/build-system.test.js',

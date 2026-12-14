@@ -10,6 +10,11 @@ export class TodoOperations {
    * Add a new todo
    */
   static add(things, params) {
+    // Resolve the target project/area BEFORE creating anything, so a bad
+    // list_id/list_title fails cleanly instead of leaving a stray to-do in
+    // the Inbox (issue #25).
+    const target = resolveListTarget(things, params);
+
     // Create the todo
     const todoProps = {
       name: params.name
@@ -21,48 +26,25 @@ export class TodoOperations {
     
     const todo = things.ToDo(todoProps);
 
-    // Determine target location
-    let targetList = null;
+    // Always create at the top level. Pushing onto project.toDos or
+    // area.toDos is not a supported insertion: Things files the to-do in
+    // the Inbox and leaves `todo` as a specifier that no longer resolves,
+    // so the next read throws "Can't get object" (issue #25).
+    things.toDos.push(todo);
 
-    // Check for list_id first
-    if (params.list_id) {
+    // Then move it by assigning the container property.
+    if (target) {
       try {
-        targetList = things.lists.byId(params.list_id);
-      } catch (e) {
-        // List not found, will add to inbox
-      }
-    } else if (params.list_title) {
-      // Check projects
-      try {
-        const projects = things.projects();
-        for (let project of projects) {
-          if (project.name() === params.list_title) {
-            targetList = project;
-            break;
-          }
+        if (target.type === 'project') {
+          todo.project = target.item;
+        } else {
+          todo.area = target.item;
         }
-      } catch (e) {}
-
-      // Check areas if not found in projects
-      if (!targetList) {
-        try {
-          const areas = things.areas();
-          for (let area of areas) {
-            if (area.name() === params.list_title) {
-              targetList = area;
-              break;
-            }
-          }
-        } catch (e) {}
+      } catch (e) {
+        // Don't leave a misfiled to-do behind: move it to the Trash.
+        try { things.delete(todo); } catch (e2) {}
+        throw new Error(`Could not add to-do to ${target.type} "${target.name}": ${e.message || e}`);
       }
-    }
-
-    // Add todo to appropriate location
-    if (targetList) {
-      targetList.toDos.push(todo);
-    } else {
-      // Only add to general todos (inbox) if no specific list/project
-      things.toDos.push(todo);
     }
 
     // Set tags (convert array to comma-separated string)
@@ -80,10 +62,11 @@ export class TodoOperations {
       todo.dueDate = parseLocalDate(params.due_date);
     }
     
-    // Add to heading within project
-    if (params.heading && params.list_id) {
+    // Add to heading within project. Note: Things does not expose headings
+    // to its scripting interface, so this is best-effort and usually a no-op.
+    if (params.heading && target && target.type === 'project') {
       try {
-        const project = things.projects.byId(params.list_id);
+        const project = target.item;
         const todos = project.toDos();
         const headings = todos.filter(t => t.name() === params.heading);
         if (headings.length > 0) {
@@ -192,4 +175,57 @@ export class TodoOperations {
       }));
     }
   }
+}
+
+/**
+ * Resolve the project or area an add_todo call targets.
+ *
+ * list_id matches a project or area ID; list_title matches a project or area
+ * name exactly. Returns null when neither is given, and throws when one is
+ * given but nothing matches, so callers can fail before creating anything.
+ *
+ * Note: things.lists.byId() only addresses built-in lists (Inbox, Today, ...)
+ * and can never resolve a project ID, so projects/areas are looked up directly.
+ */
+export function resolveListTarget(things, params) {
+  if (params.list_id) {
+    const id = params.list_id;
+    for (const [type, collection] of [['project', things.projects], ['area', things.areas]]) {
+      try {
+        const item = collection.byId(id);
+        const name = item.name(); // forces resolution; throws if missing
+        return { type, item, name };
+      } catch (e) {
+        // not this kind
+      }
+    }
+    throw new Error(`No project or area found with ID "${id}". Nothing was created.`);
+  }
+
+  if (params.list_title) {
+    const title = params.list_title;
+    for (const [type, collection] of [['project', things.projects], ['area', things.areas]]) {
+      let matches = [];
+      try {
+        matches = collection.whose({ name: title })();
+      } catch (e) {
+        matches = [];
+      }
+      if (matches.length > 0) {
+        // Prefer an open project over a completed/canceled one with the same name
+        let item = matches[0];
+        if (type === 'project') {
+          for (const m of matches) {
+            try {
+              if (m.status() === 'open') { item = m; break; }
+            } catch (e) {}
+          }
+        }
+        return { type, item, name: title };
+      }
+    }
+    throw new Error(`No project or area named "${title}". Nothing was created.`);
+  }
+
+  return null;
 }
